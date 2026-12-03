@@ -23,6 +23,25 @@ In multiplayer worlds and cozy survival servers, friends often drop by to admire
 
 Place a guestbook on your porch table, by your entrance on a pedestal, or mounted flush on the wall beside your door. Visitors right-click to open a parchment journal, sign a short message, and press one of 6 preset pixel stamps. Homeowners can customize the cover title and welcome note, pin favorite memories, or stamp a crimson **Thanked** seal onto visitor notes.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/images/variants.png" width="760" alt="All 18 wood and form variants" />
+</p>
+
+<table align="center">
+  <tr>
+    <td align="center">
+      <img src="docs/images/ui-cover.png" width="370" alt="Oak cover spread and note composer" /><br/>
+      <sub>Cover welcome page, parchment composer &amp; 6 stamps (Oak Crimson)</sub>
+    </td>
+    <td align="center">
+      <img src="docs/images/ui-notes.png" width="370" alt="Visitor notes spread with stamps" /><br/>
+      <sub>Visitor notes spread with pressed ink stamps (Cherry Rose)</sub>
+    </td>
+  </tr>
+</table>
+
 ## Features
 
 - **3 Furniture Forms × 6 Vanilla Woods = 18 Distinct Blocks**

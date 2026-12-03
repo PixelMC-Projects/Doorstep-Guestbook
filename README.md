@@ -23,6 +23,25 @@
 
 **Doorstep Guestbook（门前来客簿）** 是一套完全贴合原版美术风格的家具与轻社交模组：在家门口、书桌旁或玄关墙面上摆一本来客簿，路过的朋友右键就能翻开羊皮纸，留下一句短句并盖上一枚小印章；你回家后还能置顶喜欢的留言，或盖上一枚致谢红印。
 
+## 实机预览
+
+<p align="center">
+  <img src="docs/images/variants.png" width="760" alt="18 款原版木材与造型变体陈列" />
+</p>
+
+<table align="center">
+  <tr>
+    <td align="center">
+      <img src="docs/images/ui-cover.png" width="370" alt="橡木扉页与手写留言界面" /><br/>
+      <sub>扉页欢迎语、手写留言区与 6 枚印章（橡木酒红封面）</sub>
+    </td>
+    <td align="center">
+      <img src="docs/images/ui-notes.png" width="370" alt="访客留言卡片与印章展示" /><br/>
+      <sub>访客留言页与手盖印章效果（樱花梅粉封面）</sub>
+    </td>
+  </tr>
+</table>
+
 ## 核心特色
 
 - **3 种家具形态 × 6 种原版木材 = 18 款独立方块**

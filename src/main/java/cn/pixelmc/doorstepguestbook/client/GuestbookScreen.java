@@ -992,17 +992,20 @@ public final class GuestbookScreen extends Screen {
             PixelStampRenderer.drawPinBadge(g, x + w - 19, y + 6);
         }
 
-        // Message body (3 clean lines with right margin avoiding stamped mark)
+        // Message body: top lines span full card width; lower lines avoid the stamp / thank seal
         boolean hasStamp = entry.getStamp() != GuestbookStamp.NONE;
-        int bodyW = hasStamp ? (w - 32) : (w - 14);
-        drawClippedWordWrap(
+        int fullBodyW = w - 14;
+        int stampSafeW = hasStamp ? (w - 32) : fullBodyW;
+        int maxLines = entry.isThanked() ? 3 : 4;
+        drawEntryBodyLines(
                 g,
-                Component.literal(entry.getMessage()),
+                entry.getMessage(),
                 x + 7,
-                y + 29,
-                bodyW,
-                3,
-                10,
+                y + 28,
+                fullBodyW,
+                stampSafeW,
+                maxLines,
+                9,
                 GuestbookUiAtlas.INK_BODY);
 
         // Sculpted crimson wax "Thanked" seal in bottom-left
@@ -1289,6 +1292,64 @@ public final class GuestbookScreen extends Screen {
         int limit = Math.min(lines.size(), maxLines);
         for (int i = 0; i < limit; i++) {
             g.drawString(this.font, lines.get(i), x, y + i * lineHeight, color, false);
+        }
+    }
+
+    private void drawEntryBodyLines(
+            GuiGraphics g,
+            String rawText,
+            int x,
+            int y,
+            int fullWidth,
+            int stampSafeWidth,
+            int maxLines,
+            int lineHeight,
+            int color) {
+        if (rawText == null || rawText.isEmpty()) {
+            return;
+        }
+        String remaining = rawText.replace("\r\n", "\n").replace('\r', '\n');
+        int drawn = 0;
+        while (!remaining.isEmpty() && drawn < maxLines) {
+            boolean isLastAllowed = (drawn == maxLines - 1);
+            int allowedW =
+                    (drawn >= 2 && (isLastAllowed || drawn >= 3)) ? stampSafeWidth : fullWidth;
+            int nlIdx = remaining.indexOf('\n');
+            String paragraph = nlIdx >= 0 ? remaining.substring(0, nlIdx) : remaining;
+
+            String line;
+            String restOfParagraph;
+            if (this.font.width(paragraph) <= allowedW) {
+                line = paragraph;
+                restOfParagraph = "";
+            } else {
+                String fit = this.font.plainSubstrByWidth(paragraph, Math.max(10, allowedW));
+                // Prefer breaking cleanly on the last space for English prose
+                int lastSpace = fit.lastIndexOf(' ');
+                if (lastSpace > fit.length() / 2) {
+                    line = fit.substring(0, lastSpace);
+                    restOfParagraph = paragraph.substring(lastSpace + 1);
+                } else {
+                    line = fit;
+                    restOfParagraph = paragraph.substring(fit.length());
+                }
+            }
+
+            boolean hasMore = !restOfParagraph.isEmpty() || nlIdx >= 0;
+            if (isLastAllowed && hasMore) {
+                line = trimToWidth(line + "…", allowedW);
+            }
+            g.drawString(this.font, line, x, y + drawn * lineHeight, color, false);
+            drawn++;
+
+            if (!restOfParagraph.isEmpty()) {
+                remaining =
+                        nlIdx >= 0 ? restOfParagraph + remaining.substring(nlIdx) : restOfParagraph;
+            } else if (nlIdx >= 0) {
+                remaining = remaining.substring(nlIdx + 1);
+            } else {
+                remaining = "";
+            }
         }
     }
 
