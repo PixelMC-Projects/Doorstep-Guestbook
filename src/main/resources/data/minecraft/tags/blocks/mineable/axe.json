@@ -1,0 +1,23 @@
+{
+  "replace": false,
+  "values": [
+    "doorstepguestbook:tabletop_guestbook_oak",
+    "doorstepguestbook:tabletop_guestbook_spruce",
+    "doorstepguestbook:tabletop_guestbook_birch",
+    "doorstepguestbook:tabletop_guestbook_dark_oak",
+    "doorstepguestbook:tabletop_guestbook_cherry",
+    "doorstepguestbook:tabletop_guestbook_bamboo",
+    "doorstepguestbook:pedestal_guestbook_oak",
+    "doorstepguestbook:pedestal_guestbook_spruce",
+    "doorstepguestbook:pedestal_guestbook_birch",
+    "doorstepguestbook:pedestal_guestbook_dark_oak",
+    "doorstepguestbook:pedestal_guestbook_cherry",
+    "doorstepguestbook:pedestal_guestbook_bamboo",
+    "doorstepguestbook:wall_guestbook_oak",
+    "doorstepguestbook:wall_guestbook_spruce",
+    "doorstepguestbook:wall_guestbook_birch",
+    "doorstepguestbook:wall_guestbook_dark_oak",
+    "doorstepguestbook:wall_guestbook_cherry",
+    "doorstepguestbook:wall_guestbook_bamboo"
+  ]
+}

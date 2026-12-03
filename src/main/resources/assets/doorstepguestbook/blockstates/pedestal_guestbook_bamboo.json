@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "doorstepguestbook:block/pedestal_guestbook_bamboo"
+    },
+    "facing=east": {
+      "model": "doorstepguestbook:block/pedestal_guestbook_bamboo",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "doorstepguestbook:block/pedestal_guestbook_bamboo",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "doorstepguestbook:block/pedestal_guestbook_bamboo",
+      "y": 270
+    }
+  }
+}

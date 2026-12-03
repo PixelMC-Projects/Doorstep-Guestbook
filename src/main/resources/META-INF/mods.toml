@@ -1,0 +1,28 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="${mod_license}"
+issueTrackerURL="https://github.com/PixelMC-Projects/Doorstep-Guestbook/issues"
+
+[[mods]]
+modId="doorstepguestbook"
+version="${mod_version}"
+displayName="Doorstep Guestbook"
+logoFile="logo.png"
+logoBlur=false
+displayURL="https://github.com/PixelMC-Projects/Doorstep-Guestbook"
+authors="zcpu, PixelMC"
+description='''Vanilla-style doorstep guestbooks in 3 furniture forms and 6 wood types — leave short notes, press pixel stamps, pin memories, and send a red thank-you seal with zero dependencies.'''
+
+[[dependencies.doorstepguestbook]]
+modId="forge"
+mandatory=true
+versionRange="[47.3.33,48)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.doorstepguestbook]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1]"
+ordering="NONE"
+side="BOTH"

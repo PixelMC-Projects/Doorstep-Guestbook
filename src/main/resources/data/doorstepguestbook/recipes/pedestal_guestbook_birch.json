@@ -1,0 +1,28 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "group": "doorstepguestbook:pedestal_guestbook",
+  "pattern": [
+    "GBG",
+    " L ",
+    "SSS"
+  ],
+  "key": {
+    "G": {
+      "item": "minecraft:gold_nugget"
+    },
+    "B": {
+      "item": "minecraft:writable_book"
+    },
+    "L": {
+      "item": "minecraft:stripped_birch_log"
+    },
+    "S": {
+      "item": "minecraft:birch_slab"
+    }
+  },
+  "result": {
+    "item": "doorstepguestbook:pedestal_guestbook_birch",
+    "count": 1
+  }
+}

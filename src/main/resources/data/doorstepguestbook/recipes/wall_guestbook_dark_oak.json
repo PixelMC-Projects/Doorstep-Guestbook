@@ -1,0 +1,28 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "group": "doorstepguestbook:wall_guestbook",
+  "pattern": [
+    "PPP",
+    "GBG",
+    " S "
+  ],
+  "key": {
+    "P": {
+      "item": "minecraft:dark_oak_planks"
+    },
+    "G": {
+      "item": "minecraft:gold_nugget"
+    },
+    "B": {
+      "item": "minecraft:writable_book"
+    },
+    "S": {
+      "item": "minecraft:dark_oak_slab"
+    }
+  },
+  "result": {
+    "item": "doorstepguestbook:wall_guestbook_dark_oak",
+    "count": 1
+  }
+}

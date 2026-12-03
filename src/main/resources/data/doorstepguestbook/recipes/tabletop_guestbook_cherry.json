@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "group": "doorstepguestbook:tabletop_guestbook",
+  "pattern": [
+    "GBG",
+    "SSS"
+  ],
+  "key": {
+    "G": {
+      "item": "minecraft:gold_nugget"
+    },
+    "B": {
+      "item": "minecraft:writable_book"
+    },
+    "S": {
+      "item": "minecraft:cherry_slab"
+    }
+  },
+  "result": {
+    "item": "doorstepguestbook:tabletop_guestbook_cherry",
+    "count": 1
+  }
+}

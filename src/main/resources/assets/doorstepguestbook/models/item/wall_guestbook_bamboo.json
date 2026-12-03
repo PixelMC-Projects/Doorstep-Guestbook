@@ -1,0 +1,9 @@
+{
+  "parent": "doorstepguestbook:item/wall_guestbook_base",
+  "textures": {
+    "planks": "minecraft:block/bamboo_planks",
+    "stripped_log": "minecraft:block/stripped_bamboo_block",
+    "details": "doorstepguestbook:block/guestbook_details_bamboo",
+    "particle": "minecraft:block/bamboo_planks"
+  }
+}

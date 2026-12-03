@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "doorstepguestbook:block/wall_guestbook_oak"
+    },
+    "facing=east": {
+      "model": "doorstepguestbook:block/wall_guestbook_oak",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "doorstepguestbook:block/wall_guestbook_oak",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "doorstepguestbook:block/wall_guestbook_oak",
+      "y": 270
+    }
+  }
+}

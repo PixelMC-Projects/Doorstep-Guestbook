@@ -1,0 +1,9 @@
+{
+  "parent": "doorstepguestbook:item/tabletop_guestbook_base",
+  "textures": {
+    "planks": "minecraft:block/spruce_planks",
+    "stripped_log": "minecraft:block/stripped_spruce_log",
+    "details": "doorstepguestbook:block/guestbook_details_spruce",
+    "particle": "minecraft:block/spruce_planks"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "parent": "doorstepguestbook:item/pedestal_guestbook_base",
+  "textures": {
+    "planks": "minecraft:block/oak_planks",
+    "stripped_log": "minecraft:block/stripped_oak_log",
+    "details": "doorstepguestbook:block/guestbook_details_oak",
+    "particle": "minecraft:block/oak_planks"
+  }
+}

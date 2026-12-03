@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "doorstepguestbook:block/pedestal_guestbook_spruce"
+    },
+    "facing=east": {
+      "model": "doorstepguestbook:block/pedestal_guestbook_spruce",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "doorstepguestbook:block/pedestal_guestbook_spruce",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "doorstepguestbook:block/pedestal_guestbook_spruce",
+      "y": 270
+    }
+  }
+}

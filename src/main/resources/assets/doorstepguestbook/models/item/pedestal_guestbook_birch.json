@@ -1,0 +1,9 @@
+{
+  "parent": "doorstepguestbook:item/pedestal_guestbook_base",
+  "textures": {
+    "planks": "minecraft:block/birch_planks",
+    "stripped_log": "minecraft:block/stripped_birch_log",
+    "details": "doorstepguestbook:block/guestbook_details_birch",
+    "particle": "minecraft:block/birch_planks"
+  }
+}

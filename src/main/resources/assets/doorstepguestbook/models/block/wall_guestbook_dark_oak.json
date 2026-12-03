@@ -1,0 +1,9 @@
+{
+  "parent": "doorstepguestbook:block/wall_guestbook_base",
+  "textures": {
+    "planks": "minecraft:block/dark_oak_planks",
+    "stripped_log": "minecraft:block/stripped_dark_oak_log",
+    "details": "doorstepguestbook:block/guestbook_details_dark_oak",
+    "particle": "minecraft:block/dark_oak_planks"
+  }
+}

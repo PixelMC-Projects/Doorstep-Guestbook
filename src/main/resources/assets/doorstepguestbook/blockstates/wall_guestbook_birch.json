@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "doorstepguestbook:block/wall_guestbook_birch"
+    },
+    "facing=east": {
+      "model": "doorstepguestbook:block/wall_guestbook_birch",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "doorstepguestbook:block/wall_guestbook_birch",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "doorstepguestbook:block/wall_guestbook_birch",
+      "y": 270
+    }
+  }
+}
