@@ -2,6 +2,7 @@ package cn.pixelmc.doorstepguestbook.block;
 
 import cn.pixelmc.doorstepguestbook.blockentity.GuestbookBlockEntity;
 import cn.pixelmc.doorstepguestbook.config.GuestbookServerConfig;
+import cn.pixelmc.doorstepguestbook.landmark.LandmarkServerRuntime;
 import cn.pixelmc.doorstepguestbook.model.GuestbookData;
 import cn.pixelmc.doorstepguestbook.model.GuestbookRules;
 import cn.pixelmc.doorstepguestbook.model.GuestbookStyle;
@@ -12,6 +13,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -130,6 +132,27 @@ public abstract class AbstractGuestbookBlock extends BaseEntityBlock {
         if (be instanceof GuestbookBlockEntity guestbook) {
             guestbook.initializeOwnerIfUnset(player);
         }
+    }
+
+    @Override
+    public void onRemove(
+            BlockState state,
+            Level level,
+            BlockPos pos,
+            BlockState newState,
+            boolean isMoving) {
+        if (!level.isClientSide
+                && !state.is(newState.getBlock())
+                && level instanceof ServerLevel serverLevel) {
+            BlockEntity be = level.getBlockEntity(pos);
+            java.util.UUID deskId =
+                    be instanceof GuestbookBlockEntity guestbook
+                            ? guestbook.getData().getDeskId()
+                            : null;
+            LandmarkServerRuntime.current()
+                    .ifPresent(rt -> rt.onDeskRemoved(serverLevel, pos, deskId));
+        }
+        super.onRemove(state, level, pos, newState, isMoving);
     }
 
     @Override

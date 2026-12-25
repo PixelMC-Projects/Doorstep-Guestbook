@@ -2,6 +2,7 @@ package cn.pixelmc.doorstepguestbook.blockentity;
 
 import cn.pixelmc.doorstepguestbook.block.AbstractGuestbookBlock;
 import cn.pixelmc.doorstepguestbook.config.GuestbookServerConfig;
+import cn.pixelmc.doorstepguestbook.landmark.LandmarkServerRuntime;
 import cn.pixelmc.doorstepguestbook.model.GuestbookData;
 import cn.pixelmc.doorstepguestbook.model.GuestbookEntry;
 import cn.pixelmc.doorstepguestbook.model.GuestbookRules;
@@ -101,9 +102,46 @@ public final class GuestbookBlockEntity extends BlockEntity {
             setChanged();
             syncToClients();
         }
+        if (level instanceof ServerLevel serverLevel) {
+            ensureDeskId(serverLevel);
+        }
+    }
+
+    /**
+     * Ensures this block entity has a unique deskId registered in the world ledger. Never reverts
+     * photos already committed to the ledger while this chunk was unloaded.
+     */
+    public UUID ensureDeskId(ServerLevel serverLevel) {
+        UUID previous = data.getDeskId();
+        UUID resolved =
+                LandmarkServerRuntime.current()
+                        .map(
+                                rt ->
+                                        rt.syncLiveDesk(
+                                                serverLevel,
+                                                worldPosition,
+                                                previous,
+                                                data.getOwnerUuid()))
+                        .orElseGet(() -> previous != null ? previous : UUID.randomUUID());
+        if (!resolved.equals(previous)) {
+            data.setDeskId(resolved);
+            setChanged();
+        }
+        return resolved;
+    }
+
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        if (level instanceof ServerLevel serverLevel) {
+            ensureDeskId(serverLevel);
+        }
     }
 
     public void openForPlayer(ServerPlayer player) {
+        if (level instanceof ServerLevel serverLevel) {
+            ensureDeskId(serverLevel);
+        }
         boolean isOwnerOrAdmin = isOwnerOrAdmin(player);
         boolean unreadCleared = false;
         if (isOwnerOrAdmin && data.getUnreadCount() > 0) {
@@ -196,6 +234,7 @@ public final class GuestbookBlockEntity extends BlockEntity {
         }
         sendFeedback(player, S2CGuestbookFeedbackPacket.Kind.ENTRY_ADDED, "");
         broadcastSnapshotToViewers();
+        LandmarkServerRuntime.current().ifPresent(rt -> rt.syncDeskComments(this));
     }
 
     public void handleUpdateOwnerSettings(
@@ -285,6 +324,9 @@ public final class GuestbookBlockEntity extends BlockEntity {
         syncToClients();
         sendFeedback(player, S2CGuestbookFeedbackPacket.Kind.UPDATED, "");
         broadcastSnapshotToViewers();
+        if (action == EntryAction.DELETE) {
+            LandmarkServerRuntime.current().ifPresent(rt -> rt.syncDeskComments(this));
+        }
     }
 
     private void broadcastSnapshotToViewers() {
@@ -333,7 +375,7 @@ public final class GuestbookBlockEntity extends BlockEntity {
                 player, new S2CGuestbookFeedbackPacket(worldPosition, kind, detail));
     }
 
-    private boolean isOwnerOrAdmin(ServerPlayer player) {
+    public boolean isOwnerOrAdmin(ServerPlayer player) {
         return GuestbookRules.isOwnerOrAdmin(
                 player.getUUID(), player.hasPermissions(2), data.getOwnerUuid());
     }

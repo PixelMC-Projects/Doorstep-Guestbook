@@ -25,7 +25,9 @@ public final class GuestbookData {
     private static final String TAG_TOTAL_VISITS = "TotalVisits";
     private static final String TAG_UNREAD_COUNT = "UnreadCount";
     private static final String TAG_ENTRIES = "Entries";
+    private static final String TAG_DESK_ID = "DeskId";
 
+    private UUID deskId;
     private UUID ownerUuid;
     private String ownerName = "";
     private String title = "";
@@ -34,6 +36,14 @@ public final class GuestbookData {
     private int totalVisits;
     private int unreadCount;
     private final List<GuestbookEntry> entries = new ArrayList<>();
+
+    public UUID getDeskId() {
+        return deskId;
+    }
+
+    public void setDeskId(UUID deskId) {
+        this.deskId = deskId;
+    }
 
     public UUID getOwnerUuid() {
         return ownerUuid;
@@ -208,6 +218,9 @@ public final class GuestbookData {
 
     public CompoundTag toTag() {
         CompoundTag tag = new CompoundTag();
+        if (deskId != null) {
+            tag.putUUID(TAG_DESK_ID, deskId);
+        }
         if (ownerUuid != null) {
             tag.putUUID(TAG_OWNER_UUID, ownerUuid);
         }
@@ -229,6 +242,9 @@ public final class GuestbookData {
         GuestbookData data = new GuestbookData();
         if (tag == null) {
             return data;
+        }
+        if (tag.hasUUID(TAG_DESK_ID)) {
+            data.deskId = tag.getUUID(TAG_DESK_ID);
         }
         if (tag.hasUUID(TAG_OWNER_UUID)) {
             data.ownerUuid = tag.getUUID(TAG_OWNER_UUID);

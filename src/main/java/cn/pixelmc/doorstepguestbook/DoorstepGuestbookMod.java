@@ -2,6 +2,7 @@ package cn.pixelmc.doorstepguestbook;
 
 import cn.pixelmc.doorstepguestbook.client.ClientSetup;
 import cn.pixelmc.doorstepguestbook.config.GuestbookServerConfig;
+import cn.pixelmc.doorstepguestbook.landmark.LandmarkNetwork;
 import cn.pixelmc.doorstepguestbook.network.ModNetwork;
 import cn.pixelmc.doorstepguestbook.registry.ModBlockEntities;
 import cn.pixelmc.doorstepguestbook.registry.ModBlocks;
@@ -34,6 +35,10 @@ public final class DoorstepGuestbookMod {
     }
 
     private void onCommonSetup(FMLCommonSetupEvent event) {
-        event.enqueueWork(ModNetwork::register);
+        event.enqueueWork(
+                () -> {
+                    ModNetwork.register();
+                    LandmarkNetwork.register();
+                });
     }
 }

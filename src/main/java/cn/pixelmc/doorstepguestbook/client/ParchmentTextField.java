@@ -1,5 +1,7 @@
 package cn.pixelmc.doorstepguestbook.client;
 
+import cn.pixelmc.doorstepguestbook.client.camera.CameraDeskArt.Ink;
+import net.minecraft.client.gui.components.Whence;
 import net.minecraft.SharedConstants;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -107,6 +109,29 @@ public final class ParchmentTextField extends AbstractWidget {
         String clean = sanitizeForMode(value == null ? "" : value);
         this.textField.setValue(clean);
         ensureCursorVisible();
+    }
+
+    /** Reuse Minecraft editing, clipboard and narration while the camera uses its own glyph metrics. */
+    Ink landmarkInk() {
+        TextRange selection = textField.selectedRange();
+        return new Ink(
+                textField.value(),
+                textField.cursor(),
+                selection.beginIndex(),
+                selection.endIndex(),
+                isFocused());
+    }
+
+    void setLandmarkLimit(int count) {
+        textField.landmarkLimit = count;
+    }
+
+    void seekLandmark(int index, boolean selecting) {
+        pendingHighSurrogate = 0;
+        textField.setSelecting(selecting);
+        textField.seekCursor(Whence.ABSOLUTE, index);
+        textField.setSelecting(false);
+        focusBlinkAnchorMs = Util.getMillis();
     }
 
     public boolean canScrollVertically() {
@@ -542,6 +567,52 @@ public final class ParchmentTextField extends AbstractWidget {
      * line and selection spans cleanly without reflection.
      */
     private static final class TextModel extends MultilineTextField {
+        private int landmarkLimit;
+
+        @Override
+        public void setValue(String text) {
+            super.setValue(
+                    landmarkLimit == 0 ? text : Ink.fitInsertion("", 0, 0, text, landmarkLimit));
+        }
+
+        @Override
+        public void insertText(String text) {
+            if (landmarkLimit > 0 && !text.isEmpty()) {
+                var selection = selectedRange();
+                text =
+                        Ink.fitInsertion(
+                                value(),
+                                selection.beginIndex(),
+                                selection.endIndex(),
+                                text,
+                                landmarkLimit);
+                if (text.isEmpty()) return;
+            }
+            super.insertText(text);
+        }
+
+        @Override
+        public void deleteText(int amount) {
+            if (landmarkLimit > 0 && !hasSelection())
+                amount = Ink.stop(value(), cursor(), cursor() + amount) - cursor();
+            super.deleteText(amount);
+        }
+
+        @Override
+        public void seekCursor(Whence whence, int amount) {
+            if (landmarkLimit == 0) {
+                super.seekCursor(whence, amount);
+                return;
+            }
+            int target =
+                    switch (whence) {
+                        case ABSOLUTE -> amount;
+                        case RELATIVE -> cursor() + amount;
+                        case END -> value().length() + amount;
+                    };
+            super.seekCursor(Whence.ABSOLUTE, Ink.stop(value(), cursor(), target));
+        }
+
         TextModel(Font font, int width) {
             super(font, width);
         }

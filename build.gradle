@@ -72,7 +72,7 @@ tasks.register('logicTest', JavaExec) {
 tasks.named('check').configure { dependsOn 'logicTest' }
 
 tasks.named('jar', Jar).configure {
-    manifest { attributes(['Implementation-Version': project.version]) }
+    manifest { attributes(['Implementation-Version': project.version, 'MixinConfigs': 'doorstepguestbook.mixins.json']) }
     finalizedBy 'reobfJar'
 }
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }

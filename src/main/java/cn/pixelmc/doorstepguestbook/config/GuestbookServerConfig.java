@@ -14,6 +14,7 @@ public final class GuestbookServerConfig {
     public static final ForgeConfigSpec.BooleanValue OWNER_ONLY_BREAK;
     public static final ForgeConfigSpec.BooleanValue ALLOW_VISITOR_DELETE_OWN;
     public static final ForgeConfigSpec.BooleanValue ENABLE_WORLD_PARTICLES;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_REMOTE_LANDMARK_CAMERA;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -60,6 +61,13 @@ public final class GuestbookServerConfig {
         ENABLE_WORLD_PARTICLES =
                 builder.comment("Enable ink, sparkle, and unread bookmark particles in the world.")
                         .define("enableWorldParticles", true);
+
+        ENABLE_REMOTE_LANDMARK_CAMERA =
+                builder.comment(
+                                "Enable owner remote 8:5 landmark camera tickets and photo upload"
+                                        + " protocol (hidden until enabled or landmark UI is"
+                                        + " ready).")
+                        .define("enableRemoteLandmarkCamera", false);
 
         builder.pop();
         SPEC = builder.build();

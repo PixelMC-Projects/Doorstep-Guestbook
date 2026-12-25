@@ -1,6 +1,12 @@
 package cn.pixelmc.doorstepguestbook.client;
 
 import cn.pixelmc.doorstepguestbook.blockentity.GuestbookBlockEntity;
+import cn.pixelmc.doorstepguestbook.client.camera.LandmarkCameraClientBridge;
+import cn.pixelmc.doorstepguestbook.client.guide.LandmarkGuideState;
+import cn.pixelmc.doorstepguestbook.client.landmark.LandmarkClientPhotos;
+import cn.pixelmc.doorstepguestbook.client.landmark.LandmarkDeskThumbnail;
+import cn.pixelmc.doorstepguestbook.client.landmark.LandmarkOwnerSession;
+import cn.pixelmc.doorstepguestbook.landmark.LandmarkNetwork;
 import cn.pixelmc.doorstepguestbook.model.GuestbookData;
 import cn.pixelmc.doorstepguestbook.model.GuestbookEntry;
 import cn.pixelmc.doorstepguestbook.model.GuestbookRules;
@@ -15,27 +21,33 @@ import cn.pixelmc.doorstepguestbook.network.ModNetwork;
 import cn.pixelmc.doorstepguestbook.network.S2CGuestbookFeedbackPacket;
 import cn.pixelmc.doorstepguestbook.network.S2COpenGuestbookPacket;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 
 import org.lwjgl.glfw.GLFW;
 
+import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Handcrafted parchment hardcover guestbook screen featuring 6 wood-matched leather covers, 2x
@@ -75,8 +87,30 @@ public final class GuestbookScreen extends Screen {
     // Navigation & editor state
     private int spreadIndex = 0; // 0 = Cover & Composer; 1..N = Entry spreads
     private boolean editingOwnerSettings = false;
+    private boolean viewingLandmarkTab = false;
+    private boolean confirmWithdrawPending = false;
+    private static final ResourceLocation LANDMARK_THUMB_TEX_ID =
+            ResourceLocation.fromNamespaceAndPath(
+                    "doorstepguestbook", "dynamic/landmark_desk_thumb");
+    private static final String[] LANDMARK_STAMP_LABELS = {"雪驿", "樱桥", "海灯", "麦田", "萤林", "星轨"};
+    private static final int[] LANDMARK_STAMP_SKY = {
+        0xFF2B4358, 0xFF7B4C61, 0xFF284F6B, 0xFF8C5D34, 0xFF2E5742, 0xFF332D54
+    };
+    private static final int[] LANDMARK_STAMP_GROUND = {
+        0xFFE4ECF2, 0xFFF2C8D4, 0xFFD9C39A, 0xFFE2B963, 0xFF6B9E68, 0xFF9C8CE0
+    };
+
+    private boolean landmarkIncludePhoto = true;
+    private String landmarkStamp = "snow";
+    private DynamicTexture landmarkThumbTex;
+    private String loadedPreviewSha = "";
+    private String requestedPreviewSha = "";
+    private String failedPreviewSha = "";
+    private long previewGeneration;
     private boolean editAcceptingFlag = true;
     private GuestbookStamp selectedStamp = GuestbookStamp.HEART;
+    private final LandmarkGuideState landmarkGuide =
+            new LandmarkGuideState(LandmarkGuideState.TOPIC_GUESTBOOK);
 
     // Micro-animation state
     private final long openedAtMs = Util.getMillis();
@@ -99,6 +133,9 @@ public final class GuestbookScreen extends Screen {
     private ParchmentTextField noteField;
     private ParchmentTextField ownerTitleField;
     private ParchmentTextField ownerWelcomeField;
+    private ParchmentTextField landmarkTitleField;
+    private ParchmentTextField landmarkMessageField;
+    private ParchmentTextField landmarkSignField;
 
     // Interactive click zones & press tracking
     private final List<ClickZone> clickZones = new ArrayList<>();
@@ -117,6 +154,11 @@ public final class GuestbookScreen extends Screen {
         this.style = packet.style();
         this.wood = packet.wood();
         applyPacketState(packet);
+        LandmarkOwnerSession.beginDesk(blockPos, data.getDeskId());
+    }
+
+    public boolean acceptsLandmark(UUID desk) {
+        return desk != null && (data.getDeskId() == null || data.getDeskId().equals(desk));
     }
 
     public BlockPos getBlockPos() {
@@ -139,7 +181,40 @@ public final class GuestbookScreen extends Screen {
 
     public void applyServerUpdate(S2COpenGuestbookPacket packet) {
         applyPacketState(packet);
+        if (!ownerOrAdmin && viewingLandmarkTab) leaveLandmark();
         rebuildWidgets();
+    }
+
+    public void onLandmarkStateUpdated(LandmarkNetwork.S2CLandmarkDeskStatePacket pkt) {
+        if (pkt == null) {
+            return;
+        }
+        if (!pkt.landmarkAvailable() && viewingLandmarkTab) {
+            leaveLandmark();
+            rebuildWidgets();
+        }
+        if (pkt.feedbackMessage() != null && !pkt.feedbackMessage().isBlank()) {
+            long now = Util.getMillis();
+            this.feedbackError = pkt.feedbackError();
+            this.feedbackColor =
+                    pkt.feedbackError()
+                            ? GuestbookUiAtlas.INK_TOAST_ERROR
+                            : GuestbookUiAtlas.INK_TOAST_SUCCESS;
+            this.feedbackShownAtMs = now;
+            this.feedbackUntilMs = now + TOAST_DURATION_MS;
+            this.feedbackText = Component.literal(pkt.feedbackMessage());
+            if (!pkt.feedbackError()) {
+                LandmarkOwnerSession.markDraftClean(blockPos);
+                confirmWithdrawPending = false;
+                playUiSound(SoundEvents.BOOK_PUT, 1.1F);
+            }
+        }
+        syncLandmarkFieldsFromSession(false);
+        if (viewingLandmarkTab) {
+            if (pkt.readOnly() || !pkt.registered()) confirmWithdrawPending = false;
+            rebuildWidgets();
+            ensureLandmarkPhotoPreviewLoaded();
+        }
     }
 
     public void showFeedback(S2CGuestbookFeedbackPacket.Kind kind, String detail) {
@@ -203,6 +278,10 @@ public final class GuestbookScreen extends Screen {
     @Override
     protected void init() {
         computeLayoutMetrics();
+        if (ownerOrAdmin && LandmarkCameraClientBridge.isChannelNegotiated()) {
+            LandmarkCameraClientBridge.requestDeskLandmarkState(blockPos);
+        }
+        syncLandmarkFieldsFromSession(false);
         rebuildWidgets();
     }
 
@@ -220,21 +299,106 @@ public final class GuestbookScreen extends Screen {
 
     @Override
     protected void rebuildWidgets() {
+        if (viewingLandmarkTab && !landmarkOpen()) leaveLandmark();
         String savedNote = noteField != null ? noteField.getValue() : "";
         String savedTitle = ownerTitleField != null ? ownerTitleField.getValue() : data.getTitle();
         String savedWelcome =
                 ownerWelcomeField != null ? ownerWelcomeField.getValue() : data.getWelcomeMessage();
+        var lmDraft = LandmarkOwnerSession.draftFor(blockPos).orElse(null);
+        String savedLmTitle =
+                landmarkTitleField != null
+                        ? landmarkTitleField.getValue()
+                        : (lmDraft != null && (lmDraft.dirty || !lmDraft.title.isEmpty())
+                                ? lmDraft.title
+                                : data.getTitle());
+        String savedLmMessage =
+                landmarkMessageField != null
+                        ? landmarkMessageField.getValue()
+                        : (lmDraft != null && (lmDraft.dirty || !lmDraft.message.isEmpty())
+                                ? lmDraft.message
+                                : data.getWelcomeMessage());
+        String savedLmSign =
+                landmarkSignField != null
+                        ? landmarkSignField.getValue()
+                        : (lmDraft != null ? lmDraft.sign : "");
         boolean noteWasFocused = noteField != null && noteField.isFocused();
         boolean titleWasFocused = ownerTitleField != null && ownerTitleField.isFocused();
         boolean welcomeWasFocused = ownerWelcomeField != null && ownerWelcomeField.isFocused();
+        boolean lmTitleWasFocused = landmarkTitleField != null && landmarkTitleField.isFocused();
+        boolean lmMsgWasFocused = landmarkMessageField != null && landmarkMessageField.isFocused();
+        boolean lmSignWasFocused = landmarkSignField != null && landmarkSignField.isFocused();
 
         clearWidgets();
         noteField = null;
         ownerTitleField = null;
         ownerWelcomeField = null;
+        landmarkTitleField = null;
+        landmarkMessageField = null;
+        landmarkSignField = null;
 
         int leftX = bookLeft + LEFT_PAGE_OFFSET_X;
         int rightX = bookLeft + RIGHT_PAGE_OFFSET_X;
+
+        if (viewingLandmarkTab
+                && ownerOrAdmin
+                && LandmarkOwnerSession.isLandmarkTabVisible(blockPos)) {
+            landmarkTitleField =
+                    new ParchmentTextField(
+                            this.font,
+                            leftX,
+                            bookTop + 56,
+                            PAGE_W,
+                            18,
+                            true,
+                            Component.literal("如：北坡雪驿、樱桥茶寮"),
+                            Component.literal("地标名称"));
+            landmarkTitleField.setLandmarkLimit(24);
+            landmarkTitleField.setValue(savedLmTitle);
+            landmarkTitleField.setScissorMapper(this::applyScaledScissor);
+            addWidget(landmarkTitleField);
+
+            landmarkMessageField =
+                    new ParchmentTextField(
+                            this.font,
+                            leftX,
+                            bookTop + 87,
+                            PAGE_W,
+                            44,
+                            false,
+                            Component.literal("写一句给路过旅人的邀约…"),
+                            Component.literal("邀约寄语"));
+            landmarkMessageField.setLandmarkLimit(60);
+            landmarkMessageField.setValue(savedLmMessage);
+            landmarkMessageField.setScissorMapper(this::applyScaledScissor);
+            addWidget(landmarkMessageField);
+
+            landmarkSignField =
+                    new ParchmentTextField(
+                            this.font,
+                            leftX,
+                            bookTop + 144,
+                            PAGE_W,
+                            18,
+                            true,
+                            Component.literal("可选，附近传石名称或路标"),
+                            Component.literal("传石路标"));
+            landmarkSignField.setLandmarkLimit(24);
+            landmarkSignField.setValue(savedLmSign);
+            landmarkSignField.setScissorMapper(this::applyScaledScissor);
+            addWidget(landmarkSignField);
+
+            if (landmarkReadOnly()) {
+                setFocused(null);
+            } else if (lmSignWasFocused) {
+                setFocused(landmarkSignField);
+            } else if (lmMsgWasFocused) {
+                setFocused(landmarkMessageField);
+            } else if (lmTitleWasFocused) {
+                setFocused(landmarkTitleField);
+            }
+            ensureLandmarkPhotoPreviewLoaded();
+            return;
+        }
 
         if (spreadIndex == 0) {
             if (editingOwnerSettings && ownerOrAdmin) {
@@ -301,8 +465,8 @@ public final class GuestbookScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        renderBackground(graphics);
         clickZones.clear();
+        renderBackground(graphics);
 
         long now = Util.getMillis();
         float openT = Mth.clamp((now - openedAtMs) / (float) OPEN_ANIM_MS, 0.0F, 1.0F);
@@ -341,8 +505,10 @@ public final class GuestbookScreen extends Screen {
         // 4. Active bookmark tab rises seamlessly from the top page edge
         drawBookmarkTabs(graphics, localMouseX, localMouseY, true);
 
-        // 5. Spread body content
-        if (spreadIndex == 0) {
+        // 5. Spread body content (扉页 / 留言 / 地标 all share the exact same hardcover book)
+        if (landmarkOpen()) {
+            renderLandmarkBookSpread(graphics, localMouseX, localMouseY, now);
+        } else if (spreadIndex == 0) {
             renderCoverSpread(graphics, localMouseX, localMouseY, now);
         } else {
             renderEntriesSpread(graphics, localMouseX, localMouseY, now);
@@ -353,7 +519,9 @@ public final class GuestbookScreen extends Screen {
 
         // 7. Close brass clasp button & bottom page-turn curls + page indicator
         drawCloseButton(graphics, localMouseX, localMouseY);
-        drawPageTurnFooter(graphics, localMouseX, localMouseY);
+        if (!viewingLandmarkTab) {
+            drawPageTurnFooter(graphics, localMouseX, localMouseY);
+        }
 
         // 8. Soft curved light-sweep overlay during page flip
         drawPageSweepOverlay(graphics, now);
@@ -376,6 +544,18 @@ public final class GuestbookScreen extends Screen {
 
     private void renderCustomTextFields(
             GuiGraphics g, int localMouseX, int localMouseY, float partialTick) {
+        if (landmarkOpen()) {
+            if (landmarkTitleField != null) {
+                landmarkTitleField.render(g, localMouseX, localMouseY, partialTick);
+            }
+            if (landmarkMessageField != null) {
+                landmarkMessageField.render(g, localMouseX, localMouseY, partialTick);
+            }
+            if (landmarkSignField != null) {
+                landmarkSignField.render(g, localMouseX, localMouseY, partialTick);
+            }
+            return;
+        }
         if (ownerTitleField != null) {
             ownerTitleField.render(g, localMouseX, localMouseY, partialTick);
         }
@@ -388,8 +568,10 @@ public final class GuestbookScreen extends Screen {
     }
 
     private void drawBookmarkTabs(GuiGraphics g, int mouseX, int mouseY, boolean drawActiveOnly) {
-        boolean coverActive = spreadIndex == 0;
-        boolean entriesActive = spreadIndex > 0;
+        boolean landmarkVisible =
+                ownerOrAdmin && LandmarkOwnerSession.isLandmarkTabVisible(blockPos);
+        boolean coverActive = !viewingLandmarkTab && spreadIndex == 0;
+        boolean entriesActive = !viewingLandmarkTab && spreadIndex > 0;
 
         drawSingleTab(
                 g,
@@ -401,7 +583,17 @@ public final class GuestbookScreen extends Screen {
                 drawActiveOnly,
                 mouseX,
                 mouseY,
-                () -> goToSpread(0));
+                () -> {
+                    persistLandmarkDraft();
+                    viewingLandmarkTab = false;
+                    confirmWithdrawPending = false;
+                    landmarkGuide.dismissWithoutComplete();
+                    if (spreadIndex != 0) {
+                        goToSpread(0);
+                    } else {
+                        rebuildWidgets();
+                    }
+                });
 
         drawSingleTab(
                 g,
@@ -415,10 +607,42 @@ public final class GuestbookScreen extends Screen {
                 mouseX,
                 mouseY,
                 () -> {
+                    persistLandmarkDraft();
+                    viewingLandmarkTab = false;
+                    confirmWithdrawPending = false;
+                    landmarkGuide.dismissWithoutComplete();
                     if (spreadIndex == 0) {
                         goToSpread(1);
+                    } else {
+                        rebuildWidgets();
                     }
                 });
+
+        if (landmarkVisible) {
+            drawSingleTab(
+                    g,
+                    "tab_landmark",
+                    bookLeft + BOOK_W - 80,
+                    54,
+                    Component.literal("地标"),
+                    viewingLandmarkTab,
+                    drawActiveOnly,
+                    mouseX,
+                    mouseY,
+                    () -> {
+                        if (!viewingLandmarkTab) {
+                            viewingLandmarkTab = true;
+                            setFocused(null);
+                            pressedZoneId = null;
+                            editingOwnerSettings = false;
+                            confirmWithdrawPending = false;
+                            playUiSound(SoundEvents.BOOK_PAGE_TURN, 1.05F);
+                            syncLandmarkFieldsFromSession(false);
+                            rebuildWidgets();
+                            ensureLandmarkPhotoPreviewLoaded();
+                        }
+                    });
+        }
     }
 
     private void drawSingleTab(
@@ -1423,7 +1647,10 @@ public final class GuestbookScreen extends Screen {
     private boolean isAnyTextFieldFocused() {
         return (noteField != null && noteField.isFocused())
                 || (ownerTitleField != null && ownerTitleField.isFocused())
-                || (ownerWelcomeField != null && ownerWelcomeField.isFocused());
+                || (ownerWelcomeField != null && ownerWelcomeField.isFocused())
+                || (landmarkTitleField != null && landmarkTitleField.isFocused())
+                || (landmarkMessageField != null && landmarkMessageField.isFocused())
+                || (landmarkSignField != null && landmarkSignField.isFocused());
     }
 
     // === Mouse & Keyboard Events ===
@@ -1436,7 +1663,7 @@ public final class GuestbookScreen extends Screen {
         if (button == 0) {
             // 1. Check custom parchment text fields first for crisp focus switching
             ParchmentTextField hitField = findTextFieldAt(lx, ly);
-            if (hitField != null) {
+            if (hitField != null && (!landmarkOpen() || !landmarkReadOnly())) {
                 setFocused(hitField);
                 pressedZoneId = null;
                 return hitField.mouseClicked(lx, ly, button);
@@ -1511,6 +1738,9 @@ public final class GuestbookScreen extends Screen {
         if (hoveredField != null && hoveredField.mouseScrolled(lx, ly, delta)) {
             return true;
         }
+        if (landmarkOpen()) {
+            return true;
+        }
 
         // Smooth wheel page flipping with debounce
         long now = Util.getMillis();
@@ -1529,7 +1759,31 @@ public final class GuestbookScreen extends Screen {
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+            if (landmarkOpen()) {
+                if (confirmWithdrawPending) {
+                    confirmWithdrawPending = false;
+                    return true;
+                }
+                if (landmarkGuide.isActive()) {
+                    landmarkGuide.dismissWithoutComplete();
+                    return true;
+                }
+            }
             onClose();
+            return true;
+        }
+
+        if (landmarkOpen() && keyCode == GLFW.GLFW_KEY_TAB && !landmarkReadOnly()) {
+            boolean reverse = Screen.hasShiftDown();
+            if (landmarkTitleField != null && landmarkTitleField.isFocused()) {
+                setFocused(reverse ? landmarkSignField : landmarkMessageField);
+            } else if (landmarkMessageField != null && landmarkMessageField.isFocused()) {
+                setFocused(reverse ? landmarkTitleField : landmarkSignField);
+            } else if (landmarkSignField != null && landmarkSignField.isFocused()) {
+                setFocused(reverse ? landmarkMessageField : landmarkTitleField);
+            } else {
+                setFocused(reverse ? landmarkSignField : landmarkTitleField);
+            }
             return true;
         }
 
@@ -1543,6 +1797,7 @@ public final class GuestbookScreen extends Screen {
                 return true;
             }
             if (getFocused() != null && getFocused().keyPressed(keyCode, scanCode, modifiers)) {
+                if (landmarkOpen()) persistLandmarkDraft();
                 return true;
             }
             // Intercept inventory key (E) while typing so screen is never closed accidentally
@@ -1553,14 +1808,16 @@ public final class GuestbookScreen extends Screen {
             return true;
         }
 
-        // Keyboard spread navigation when no text field has focus
-        if (keyCode == GLFW.GLFW_KEY_LEFT || keyCode == GLFW.GLFW_KEY_PAGE_UP) {
-            goToSpread(spreadIndex - 1);
-            return true;
-        }
-        if (keyCode == GLFW.GLFW_KEY_RIGHT || keyCode == GLFW.GLFW_KEY_PAGE_DOWN) {
-            goToSpread(spreadIndex + 1);
-            return true;
+        if (!landmarkOpen()) {
+            // Keyboard spread navigation when no text field has focus
+            if (keyCode == GLFW.GLFW_KEY_LEFT || keyCode == GLFW.GLFW_KEY_PAGE_UP) {
+                goToSpread(spreadIndex - 1);
+                return true;
+            }
+            if (keyCode == GLFW.GLFW_KEY_RIGHT || keyCode == GLFW.GLFW_KEY_PAGE_DOWN) {
+                goToSpread(spreadIndex + 1);
+                return true;
+            }
         }
         Minecraft mc = Minecraft.getInstance();
         if (mc.options.keyInventory.matches(keyCode, scanCode)) {
@@ -1573,8 +1830,11 @@ public final class GuestbookScreen extends Screen {
 
     @Override
     public boolean charTyped(char codePoint, int modifiers) {
+        if (landmarkOpen() && (landmarkReadOnly() || !(getFocused() instanceof ParchmentTextField)))
+            return true;
         if (getFocused() instanceof ParchmentTextField field) {
             if (field.charTyped(codePoint, modifiers)) {
+                if (landmarkOpen()) persistLandmarkDraft();
                 return true;
             }
         }
@@ -1582,6 +1842,18 @@ public final class GuestbookScreen extends Screen {
     }
 
     private ParchmentTextField findTextFieldAt(double lx, double ly) {
+        if (landmarkOpen()) {
+            if (landmarkTitleField != null && landmarkTitleField.isMouseOver(lx, ly)) {
+                return landmarkTitleField;
+            }
+            if (landmarkMessageField != null && landmarkMessageField.isMouseOver(lx, ly)) {
+                return landmarkMessageField;
+            }
+            if (landmarkSignField != null && landmarkSignField.isMouseOver(lx, ly)) {
+                return landmarkSignField;
+            }
+            return null;
+        }
         if (noteField != null && noteField.isMouseOver(lx, ly)) {
             return noteField;
         }
@@ -1594,6 +1866,784 @@ public final class GuestbookScreen extends Screen {
         return null;
     }
 
+    // Owner landmark spread
+
+    private void syncLandmarkFieldsFromSession(boolean onlyIfEmpty) {
+        var draftOpt = LandmarkOwnerSession.draftFor(blockPos);
+        var stateOpt = LandmarkOwnerSession.stateFor(blockPos);
+        if (draftOpt.isPresent()) {
+            var d = draftOpt.get();
+            if (!onlyIfEmpty || landmarkStamp == null || landmarkStamp.isEmpty()) {
+                landmarkStamp = d.stamp;
+                landmarkIncludePhoto = d.includePhoto;
+            }
+        } else if (stateOpt.isPresent()) {
+            var st = stateOpt.get();
+            landmarkStamp = st.stamp();
+            landmarkIncludePhoto = false;
+        }
+    }
+
+    private void persistLandmarkDraft() {
+        if (!landmarkOpen() || landmarkReadOnly() || landmarkTitleField == null) {
+            return;
+        }
+        var st = LandmarkOwnerSession.stateFor(blockPos).orElse(null);
+        String photoSha = currentLandmarkPhotoSha();
+        LandmarkOwnerSession.saveDraft(
+                blockPos,
+                st != null ? st.deskId() : data.getDeskId(),
+                landmarkTitleField.getValue(),
+                landmarkMessageField != null ? landmarkMessageField.getValue() : "",
+                landmarkSignField != null ? landmarkSignField.getValue() : "",
+                landmarkStamp,
+                landmarkIncludePhoto,
+                photoSha);
+    }
+
+    private String currentLandmarkPhotoSha() {
+        var draft = LandmarkOwnerSession.draftFor(blockPos).orElse(null);
+        if (draft != null && draft.photoSha256 != null && !draft.photoSha256.isEmpty()) {
+            return draft.photoSha256;
+        }
+        var st = LandmarkOwnerSession.stateFor(blockPos).orElse(null);
+        return st != null ? st.photoSha256() : "";
+    }
+
+    private boolean landmarkOpen() {
+        return viewingLandmarkTab
+                && ownerOrAdmin
+                && LandmarkOwnerSession.isLandmarkTabVisible(blockPos);
+    }
+
+    private boolean landmarkReadOnly() {
+        var st = LandmarkOwnerSession.stateFor(blockPos).orElse(null);
+        return st == null || st.readOnly();
+    }
+
+    private void ensureLandmarkPhotoPreviewLoaded() {
+        if (!landmarkOpen()) return;
+        String sha = currentLandmarkPhotoSha();
+        if (sha.isEmpty() || !landmarkIncludePhoto) {
+            releasePreviewTexture();
+            return;
+        }
+        if (sha.equals(loadedPreviewSha) || sha.equals(requestedPreviewSha)) return;
+        releasePreviewTexture();
+        var st = LandmarkOwnerSession.stateFor(blockPos).orElse(null);
+        UUID id = st != null && st.deskId() != null ? st.deskId() : data.getDeskId();
+        if (id == null) {
+            failedPreviewSha = sha;
+            return;
+        }
+        long token = previewGeneration;
+        requestedPreviewSha = sha;
+        LandmarkClientPhotos.requestOwnerPreview(
+                id,
+                sha,
+                bytes -> {
+                    if (token != previewGeneration
+                            || Minecraft.getInstance().screen != this
+                            || !landmarkOpen()
+                            || !landmarkIncludePhoto
+                            || !acceptsLandmark(id)
+                            || !sha.equals(currentLandmarkPhotoSha())) return;
+                    if (bytes == null || bytes.length == 0) {
+                        failedPreviewSha = sha;
+                        requestedPreviewSha = "";
+                        return;
+                    }
+                    CompletableFuture.supplyAsync(
+                                    () -> {
+                                        try {
+                                            return LandmarkDeskThumbnail.decode(bytes);
+                                        } catch (IOException bad) {
+                                            return null;
+                                        }
+                                    })
+                            .thenAccept(
+                                    img ->
+                                            Minecraft.getInstance()
+                                                    .execute(
+                                                            () ->
+                                                                    uploadLandmarkThumb(
+                                                                            token, sha, img)));
+                });
+    }
+
+    private void uploadLandmarkThumb(long token, String sha, BufferedImage img) {
+        if (img == null) {
+            if (token == previewGeneration) {
+                failedPreviewSha = sha;
+                requestedPreviewSha = "";
+            }
+            return;
+        }
+        try {
+            if (token != previewGeneration
+                    || Minecraft.getInstance().screen != this
+                    || !landmarkOpen()
+                    || !landmarkIncludePhoto
+                    || !sha.equals(currentLandmarkPhotoSha())) {
+                return;
+            }
+            int w = img.getWidth();
+            int h = img.getHeight();
+            NativeImage nativeImg = new NativeImage(NativeImage.Format.RGBA, w, h, false);
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int argb = img.getRGB(x, y);
+                    int a = (argb >>> 24) & 0xFF;
+                    int r = (argb >>> 16) & 0xFF;
+                    int g = (argb >>> 8) & 0xFF;
+                    int b = argb & 0xFF;
+                    nativeImg.setPixelRGBA(x, y, (a << 24) | (b << 16) | (g << 8) | r);
+                }
+            }
+            releaseThumbTextureOnly();
+            landmarkThumbTex = new DynamicTexture(nativeImg);
+            Minecraft.getInstance()
+                    .getTextureManager()
+                    .register(LANDMARK_THUMB_TEX_ID, landmarkThumbTex);
+            landmarkThumbTex.setFilter(true, false);
+            loadedPreviewSha = sha;
+            requestedPreviewSha = "";
+            failedPreviewSha = "";
+        } finally {
+            img.flush();
+        }
+    }
+
+    private void releaseThumbTextureOnly() {
+        if (landmarkThumbTex != null) {
+            Minecraft.getInstance().getTextureManager().release(LANDMARK_THUMB_TEX_ID);
+            landmarkThumbTex = null;
+        }
+        loadedPreviewSha = "";
+    }
+
+    private void releasePreviewTexture() {
+        previewGeneration++;
+        requestedPreviewSha = failedPreviewSha = "";
+        releaseThumbTextureOnly();
+    }
+
+    private void releaseLandmark() {
+        releasePreviewTexture();
+    }
+
+    private void leaveLandmark() {
+        setFocused(null);
+        viewingLandmarkTab = false;
+        confirmWithdrawPending = false;
+        landmarkGuide.dismissWithoutComplete();
+        releaseLandmark();
+    }
+
+    private void renderLandmarkBookSpread(GuiGraphics g, int mouseX, int mouseY, long now) {
+        var stOpt = LandmarkOwnerSession.stateFor(blockPos);
+        if (stOpt.isEmpty()) return;
+        var st = stOpt.get();
+        int leftX = bookLeft + LEFT_PAGE_OFFSET_X;
+        int rightX = bookLeft + RIGHT_PAGE_OFFSET_X;
+        boolean readOnly = st.readOnly();
+        boolean registered = st.registered();
+        boolean cameraAvailable = LandmarkCameraClientBridge.isRemoteCameraAvailable();
+        boolean full = !registered && st.usedCount() >= st.maxLimit();
+
+        var ctx = currentLandmarkGuideContext();
+        landmarkGuide.maybeOffer(ctx.eligible(), now);
+        boolean guideActive = !readOnly && !confirmWithdrawPending && landmarkGuide.isActive();
+        boolean guideInvite =
+                !readOnly
+                        && !confirmWithdrawPending
+                        && !guideActive
+                        && landmarkGuide.isInviteVisible(now);
+
+        // === Left Page: Header, Location/Quota, Form Fields & Compact Guide/Note ===
+        g.drawString(
+                this.font, "旅人地标登记", leftX + 1, bookTop + 16, GuestbookUiAtlas.INK_TITLE, false);
+
+        if (!readOnly && !confirmWithdrawPending) {
+            int hx = leftX + PAGE_W - 14;
+            int hy = bookTop + 13;
+            boolean hHover = mouseX >= hx && mouseX < hx + 14 && mouseY >= hy && mouseY < hy + 14;
+            GuestbookUiAtlas.drawMiniActionBg(g, hx, hy, hHover || guideActive);
+            drawCenteredTrimmed(
+                    g,
+                    "?",
+                    hx + 7,
+                    hy + 3,
+                    12,
+                    guideActive ? GuestbookUiAtlas.INK_ACCENT : GuestbookUiAtlas.INK_TITLE);
+            clickZones.add(
+                    new ClickZone(
+                            "lm_help",
+                            hx,
+                            hy,
+                            14,
+                            14,
+                            Component.literal("查看地标登记说明"),
+                            true,
+                            () -> {
+                                landmarkGuide.toggleManual(ctx.eligible());
+                                playUiSound(SoundEvents.UI_BUTTON_CLICK.value(), 1.0F);
+                            }));
+        }
+
+        var level = Minecraft.getInstance().level;
+        String where =
+                (level == null
+                                ? "当前世界"
+                                : friendlyDimension(level.dimension().location().toString()))
+                        + " · "
+                        + blockPos.toShortString();
+        String quotaText =
+                (registered ? "已登记 " : (readOnly ? "只读 " : "未登记 "))
+                        + st.usedCount()
+                        + "/"
+                        + st.maxLimit();
+        int quotaW = this.font.width(quotaText);
+        g.drawString(
+                this.font,
+                trimToWidth(where, Math.max(40, PAGE_W - quotaW - 6)),
+                leftX + 1,
+                bookTop + 28,
+                GuestbookUiAtlas.INK_MUTED,
+                false);
+        int quotaColor =
+                registered
+                        ? GuestbookUiAtlas.INK_SUCCESS
+                        : (readOnly || full
+                                ? GuestbookUiAtlas.INK_WARNING
+                                : GuestbookUiAtlas.INK_MUTED);
+        g.drawString(
+                this.font, quotaText, leftX + PAGE_W - quotaW, bookTop + 28, quotaColor, false);
+        GuestbookUiAtlas.drawTitleDivider(
+                g, leftX + (PAGE_W - GuestbookUiAtlas.DIVIDER_W) / 2, bookTop + 37);
+
+        drawLandmarkFieldHeader(
+                g,
+                leftX,
+                bookTop + 46,
+                "地标名称",
+                landmarkTitleField != null ? landmarkTitleField.getValue() : "",
+                24);
+        drawLandmarkFieldHeader(
+                g,
+                leftX,
+                bookTop + 77,
+                "邀约寄语",
+                landmarkMessageField != null ? landmarkMessageField.getValue() : "",
+                60);
+        drawLandmarkFieldHeader(
+                g,
+                leftX,
+                bookTop + 134,
+                "附近传石 / 路标",
+                landmarkSignField != null ? landmarkSignField.getValue() : "",
+                24);
+
+        // Left page compact footer: 3-step guide card / invite strip / quiet status hint
+        int footY = bookTop + 166;
+        int footH = 44;
+        if (guideActive || guideInvite) {
+            GuestbookUiAtlas.drawNoteCard(g, leftX, footY, PAGE_W, footH, true);
+            List<LandmarkGuideState.Step> steps = LandmarkGuideState.guestbookSteps(ctx);
+            int idx = Mth.clamp(landmarkGuide.stepIndex(), 0, steps.size() - 1);
+            String title = guideInvite ? "首次登记地标？" : ((idx + 1) + "/3 " + steps.get(idx).title());
+            String body = guideInvite ? "左页写寄语，右页拍照选印章再登记。" : steps.get(idx).body();
+            g.drawString(
+                    this.font,
+                    trimToWidth(title, PAGE_W - 22),
+                    leftX + 6,
+                    footY + 4,
+                    GuestbookUiAtlas.INK_TITLE,
+                    false);
+
+            int cx = leftX + PAGE_W - 13;
+            int cy = footY + 3;
+            boolean cHover = mouseX >= cx && mouseX < cx + 10 && mouseY >= cy && mouseY < cy + 10;
+            drawCenteredTrimmed(
+                    g,
+                    "×",
+                    cx + 5,
+                    cy,
+                    10,
+                    cHover ? GuestbookUiAtlas.INK_ACCENT : GuestbookUiAtlas.INK_MUTED);
+            clickZones.add(
+                    new ClickZone(
+                            "lm_guide_close",
+                            cx,
+                            cy,
+                            10,
+                            10,
+                            null,
+                            true,
+                            () -> {
+                                landmarkGuide.dismissWithoutComplete();
+                                playUiSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.95F);
+                            }));
+
+            List<FormattedCharSequence> lines =
+                    this.font.split(Component.literal(body), PAGE_W - 12);
+            for (int i = 0; i < Math.min(2, lines.size()); i++) {
+                g.drawString(
+                        this.font,
+                        lines.get(i),
+                        leftX + 6,
+                        footY + 14 + i * 9,
+                        GuestbookUiAtlas.INK_BODY,
+                        false);
+            }
+            int btnY = footY + footH - 13;
+            drawMiniTextLink(
+                    g,
+                    "lm_guide_skip",
+                    leftX + 6,
+                    btnY,
+                    "跳过",
+                    mouseX,
+                    mouseY,
+                    GuestbookUiAtlas.INK_MUTED,
+                    () -> {
+                        landmarkGuide.skip();
+                        playUiSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.95F);
+                    });
+            String nextLabel = guideInvite ? "查看指引 ›" : (idx == 2 ? "知道了 ✓" : "下一步 ›");
+            int nw = this.font.width(nextLabel);
+            drawMiniTextLink(
+                    g,
+                    "lm_guide_next",
+                    leftX + PAGE_W - nw - 6,
+                    btnY,
+                    nextLabel,
+                    mouseX,
+                    mouseY,
+                    GuestbookUiAtlas.INK_ACCENT,
+                    () -> {
+                        if (guideInvite) landmarkGuide.openManual(ctx.eligible());
+                        else landmarkGuide.nextOrFinish(3);
+                        playUiSound(SoundEvents.UI_BUTTON_CLICK.value(), 1.05F);
+                    });
+        } else {
+            String note =
+                    readOnly
+                            ? "当前档案为只读状态，仅可浏览已有登记。"
+                            : (registered
+                                    ? "修改后点击「保存地标」同步到手册；撤回不删留言。"
+                                    : "照片仅确认后上传；点击「登记为旅人地标」前不会公开。");
+            List<FormattedCharSequence> lines =
+                    this.font.split(Component.literal(note), PAGE_W - 4);
+            for (int i = 0; i < Math.min(3, lines.size()); i++) {
+                g.drawString(
+                        this.font,
+                        lines.get(i),
+                        leftX + 2,
+                        footY + 6 + i * 10,
+                        GuestbookUiAtlas.INK_MUTED,
+                        false);
+            }
+        }
+
+        // === Right Page: 8:5 Photo Frame, Camera/Attach Controls, 6 Stamps & Commit Row ===
+        String sha = currentLandmarkPhotoSha();
+        boolean hasPhoto = !sha.isEmpty();
+        boolean photoLoaded =
+                hasPhoto
+                        && landmarkIncludePhoto
+                        && sha.equals(loadedPreviewSha)
+                        && landmarkThumbTex != null;
+        boolean photoFailed = hasPhoto && landmarkIncludePhoto && sha.equals(failedPreviewSha);
+
+        g.drawString(
+                this.font, "驿站留影", rightX + 1, bookTop + 16, GuestbookUiAtlas.INK_TITLE, false);
+        String photoBadge =
+                !hasPhoto
+                        ? "仅印章"
+                        : (!landmarkIncludePhoto
+                                ? "已隐藏附图"
+                                : (photoLoaded ? "已附图 8:5" : (photoFailed ? "载入失败" : "载入中…")));
+        int badgeColor =
+                photoLoaded
+                        ? GuestbookUiAtlas.INK_SUCCESS
+                        : (photoFailed ? GuestbookUiAtlas.INK_ACCENT : GuestbookUiAtlas.INK_MUTED);
+        g.drawString(
+                this.font,
+                photoBadge,
+                rightX + PAGE_W - this.font.width(photoBadge),
+                bookTop + 16,
+                badgeColor,
+                false);
+
+        // Exact 8:5 photo frame (outer mat 144x90, inner photo aperture 136x85 = exact 8:5)
+        int matX = rightX + 2;
+        int matY = bookTop + 28;
+        int matW = 144;
+        int matH = 90;
+        int px = matX + 4;
+        int py = matY + 3;
+        int pw = 136;
+        int ph = 85;
+        GuestbookUiAtlas.drawNoteCard(g, matX, matY, matW, matH, photoLoaded);
+        g.fill(px - 1, py - 1, px + pw + 1, py + ph + 1, 0xFFCBB48E);
+        if (photoLoaded) {
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+            g.blit(LANDMARK_THUMB_TEX_ID, px, py, pw, ph, 0.0F, 0.0F, 512, 320, 512, 320);
+        } else {
+            int stampIdx = Math.max(0, LandmarkOwnerSession.STAMPS.indexOf(landmarkStamp));
+            g.fill(px, py, px + pw, py + ph, 0xFFF2E6CE);
+            int artW = 44;
+            int artH = 26;
+            int artX = px + (pw - artW) / 2;
+            int artY = py + 14;
+            g.fill(artX - 1, artY - 1, artX + artW + 1, artY + artH + 1, GuestbookUiAtlas.INK_GOLD);
+            g.fill(artX, artY, artX + artW, artY + 15, LANDMARK_STAMP_SKY[stampIdx]);
+            g.fill(artX, artY + 15, artX + artW, artY + artH, LANDMARK_STAMP_GROUND[stampIdx]);
+            String stampName = LANDMARK_STAMP_LABELS[stampIdx];
+            String placeholder =
+                    !hasPhoto
+                            ? "以「" + stampName + "」印章展示"
+                            : (!landmarkIncludePhoto
+                                    ? "已切为「" + stampName + "」纯印章"
+                                    : (photoFailed ? "照片载入失败，可重拍" : "正在载入实拍预览…"));
+            drawCenteredTrimmed(
+                    g, placeholder, px + pw / 2, py + 47, pw - 8, GuestbookUiAtlas.INK_BODY);
+            if (!readOnly && cameraAvailable && !confirmWithdrawPending) {
+                drawCenteredTrimmed(
+                        g,
+                        hasPhoto ? "点击此处可远程重拍" : "点击此处或下方开启取景",
+                        px + pw / 2,
+                        py + 60,
+                        pw - 8,
+                        GuestbookUiAtlas.INK_MUTED);
+            }
+        }
+        if (!readOnly && cameraAvailable && !confirmWithdrawPending) {
+            clickZones.add(
+                    new ClickZone(
+                            "lm_photo_box",
+                            matX,
+                            matY,
+                            matW,
+                            matH,
+                            Component.literal("开启远程 8:5 取景拍照"),
+                            true,
+                            this::launchLandmarkCamera));
+        }
+
+        // Camera & Attach toggle row (y = bookTop + 122, h = 18)
+        int camRowY = bookTop + 122;
+        if (hasPhoto) {
+            drawAtlasButton(
+                    g,
+                    "lm_camera",
+                    rightX + 2,
+                    camRowY,
+                    82,
+                    18,
+                    GuestbookUiAtlas.ButtonVariant.SECONDARY,
+                    !readOnly && cameraAvailable && !confirmWithdrawPending,
+                    Component.literal("远程重拍"),
+                    mouseX,
+                    mouseY,
+                    this::launchLandmarkCamera,
+                    cameraAvailable ? null : Component.literal("当前服务器未开启远程取景"));
+            drawAtlasButton(
+                    g,
+                    "lm_attach",
+                    rightX + 88,
+                    camRowY,
+                    58,
+                    18,
+                    landmarkIncludePhoto
+                            ? GuestbookUiAtlas.ButtonVariant.STATUS
+                            : GuestbookUiAtlas.ButtonVariant.SECONDARY,
+                    !readOnly && !confirmWithdrawPending,
+                    Component.literal(landmarkIncludePhoto ? "附图:开" : "附图:关"),
+                    mouseX,
+                    mouseY,
+                    () -> {
+                        landmarkIncludePhoto = !landmarkIncludePhoto;
+                        persistLandmarkDraft();
+                        ensureLandmarkPhotoPreviewLoaded();
+                        playUiSound(SoundEvents.UI_BUTTON_CLICK.value(), 1.05F);
+                    },
+                    Component.literal("切换是否随地标公开实拍附图"));
+        } else {
+            drawAtlasButton(
+                    g,
+                    "lm_camera",
+                    rightX + 2,
+                    camRowY,
+                    144,
+                    18,
+                    GuestbookUiAtlas.ButtonVariant.SECONDARY,
+                    !readOnly && cameraAvailable && !confirmWithdrawPending,
+                    Component.literal(cameraAvailable ? "开启远程取景" : "未开启远程取景"),
+                    mouseX,
+                    mouseY,
+                    this::launchLandmarkCamera,
+                    cameraAvailable
+                            ? Component.literal("走远找角度拍一张 8:5 地标照（不限距离）")
+                            : Component.literal("当前服务器未开启远程取景，可直接选印章登记"));
+        }
+
+        // 6 compact theme stamp tiles (y = bookTop + 145, h = 28)
+        int stampY = bookTop + 145;
+        int slotW = 22;
+        int slotH = 28;
+        int gap = 2;
+        int startX = rightX + 3;
+        for (int i = 0;
+                i < LandmarkOwnerSession.STAMPS.size() && i < LANDMARK_STAMP_LABELS.length;
+                i++) {
+            String stampId = LandmarkOwnerSession.STAMPS.get(i);
+            String label = LANDMARK_STAMP_LABELS[i];
+            int sx = startX + i * (slotW + gap);
+            boolean selected = stampId.equals(landmarkStamp);
+            boolean hovered =
+                    !readOnly
+                            && !confirmWithdrawPending
+                            && mouseX >= sx
+                            && mouseX < sx + slotW
+                            && mouseY >= stampY
+                            && mouseY < stampY + slotH;
+            int border =
+                    selected
+                            ? GuestbookUiAtlas.INK_ACCENT
+                            : (hovered ? GuestbookUiAtlas.INK_GOLD : 0xFFC5AE88);
+            int fill = selected ? 0xFFFBF2DC : (hovered ? 0xFFF7ECD4 : 0xFFEFE2C6);
+            g.fill(sx, stampY, sx + slotW, stampY + slotH, border);
+            g.fill(sx + 1, stampY + 1, sx + slotW - 1, stampY + slotH - 1, fill);
+            g.fill(sx + 3, stampY + 3, sx + slotW - 3, stampY + 10, LANDMARK_STAMP_SKY[i]);
+            g.fill(sx + 3, stampY + 10, sx + slotW - 3, stampY + 15, LANDMARK_STAMP_GROUND[i]);
+            if (selected) {
+                g.fill(
+                        sx + slotW - 5,
+                        stampY + 2,
+                        sx + slotW - 2,
+                        stampY + 5,
+                        GuestbookUiAtlas.INK_ACCENT);
+            }
+            drawCenteredTrimmed(
+                    g,
+                    label,
+                    sx + slotW / 2,
+                    stampY + 17,
+                    slotW - 2,
+                    selected ? GuestbookUiAtlas.INK_ACCENT : GuestbookUiAtlas.INK_TITLE);
+            if (!readOnly && !confirmWithdrawPending) {
+                final String chosen = stampId;
+                clickZones.add(
+                        new ClickZone(
+                                "lm_stamp_" + stampId,
+                                sx,
+                                stampY,
+                                slotW,
+                                slotH,
+                                Component.literal("风物印章：" + label),
+                                true,
+                                () -> {
+                                    landmarkStamp = chosen;
+                                    persistLandmarkDraft();
+                                    playUiSound(SoundEvents.BOOK_PUT, 1.15F);
+                                }));
+            }
+        }
+
+        // Bottom commit / withdraw controls (y = bookTop + 186, h = 20)
+        int actY = bookTop + 186;
+        if (confirmWithdrawPending && registered) {
+            drawCenteredTrimmed(
+                    g,
+                    "确认撤回地标？留言会保留",
+                    rightX + PAGE_W / 2,
+                    bookTop + 176,
+                    PAGE_W,
+                    GuestbookUiAtlas.INK_ACCENT);
+            drawAtlasButton(
+                    g,
+                    "lm_withdraw_cancel",
+                    rightX + 2,
+                    actY,
+                    54,
+                    20,
+                    GuestbookUiAtlas.ButtonVariant.SECONDARY,
+                    true,
+                    Component.literal("取消"),
+                    mouseX,
+                    mouseY,
+                    () -> {
+                        confirmWithdrawPending = false;
+                        playUiSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.95F);
+                    },
+                    null);
+            drawAtlasButton(
+                    g,
+                    "lm_withdraw_confirm",
+                    rightX + 60,
+                    actY,
+                    86,
+                    20,
+                    GuestbookUiAtlas.ButtonVariant.PRIMARY,
+                    true,
+                    Component.literal("确认撤回"),
+                    mouseX,
+                    mouseY,
+                    () -> {
+                        confirmWithdrawPending = false;
+                        LandmarkCameraClientBridge.withdrawDeskLandmark(blockPos);
+                        playUiSound(SoundEvents.UI_BUTTON_CLICK.value(), 1.0F);
+                    },
+                    null);
+        } else if (registered) {
+            drawAtlasButton(
+                    g,
+                    "lm_withdraw",
+                    rightX + 2,
+                    actY,
+                    48,
+                    20,
+                    GuestbookUiAtlas.ButtonVariant.SECONDARY,
+                    !readOnly,
+                    Component.literal("撤回"),
+                    mouseX,
+                    mouseY,
+                    () -> {
+                        confirmWithdrawPending = true;
+                        playUiSound(SoundEvents.UI_BUTTON_CLICK.value(), 1.0F);
+                    },
+                    Component.literal("仅从手册撤下地标，不删除来客台留言"));
+            drawAtlasButton(
+                    g,
+                    "lm_save",
+                    rightX + 54,
+                    actY,
+                    92,
+                    20,
+                    GuestbookUiAtlas.ButtonVariant.PRIMARY,
+                    !readOnly,
+                    Component.literal("保存地标"),
+                    mouseX,
+                    mouseY,
+                    this::submitLandmarkSave,
+                    null);
+        } else {
+            drawAtlasButton(
+                    g,
+                    "lm_register",
+                    rightX + 2,
+                    actY,
+                    144,
+                    20,
+                    GuestbookUiAtlas.ButtonVariant.PRIMARY,
+                    !readOnly && !full,
+                    Component.literal(
+                            full ? "名额已满 " + st.usedCount() + "/" + st.maxLimit() : "登记为旅人地标"),
+                    mouseX,
+                    mouseY,
+                    this::submitLandmarkSave,
+                    full ? Component.literal("已达个人地标名额上限，可先撤回旧地标") : null);
+        }
+    }
+
+    private void drawLandmarkFieldHeader(
+            GuiGraphics g, int x, int y, String label, String value, int limit) {
+        g.drawString(this.font, label, x + 1, y, GuestbookUiAtlas.INK_MUTED, false);
+        int count = value == null ? 0 : value.codePointCount(0, value.length());
+        String counter = count + "/" + limit;
+        int color = count >= limit ? GuestbookUiAtlas.INK_ACCENT : GuestbookUiAtlas.INK_PLACEHOLDER;
+        g.drawString(this.font, counter, x + PAGE_W - this.font.width(counter), y, color, false);
+    }
+
+    private void drawMiniTextLink(
+            GuiGraphics g,
+            String id,
+            int x,
+            int y,
+            String text,
+            int mouseX,
+            int mouseY,
+            int color,
+            Runnable onClick) {
+        int w = this.font.width(text);
+        boolean hover = mouseX >= x - 2 && mouseX < x + w + 2 && mouseY >= y - 1 && mouseY < y + 10;
+        g.drawString(this.font, text, x, y, hover ? GuestbookUiAtlas.INK_TITLE : color, false);
+        if (hover) {
+            g.fill(x, y + 9, x + w, y + 10, GuestbookUiAtlas.INK_GOLD);
+        }
+        clickZones.add(new ClickZone(id, x - 2, y - 1, w + 4, 11, null, true, onClick));
+    }
+
+    private void showLandmarkError(String text) {
+        feedbackError = true;
+        feedbackColor = GuestbookUiAtlas.INK_TOAST_ERROR;
+        feedbackShownAtMs = Util.getMillis();
+        feedbackUntilMs = feedbackShownAtMs + TOAST_DURATION_MS;
+        feedbackText = Component.literal(text);
+    }
+
+    private LandmarkGuideState.GuestbookContext currentLandmarkGuideContext() {
+        boolean tabVisible = ownerOrAdmin && LandmarkOwnerSession.isLandmarkTabVisible(blockPos);
+        var st = LandmarkOwnerSession.stateFor(blockPos).orElse(null);
+        boolean registered = st != null && st.registered();
+        boolean readOnly = st != null && st.readOnly();
+        boolean remoteAvailable = LandmarkCameraClientBridge.isRemoteCameraAvailable();
+        boolean hasPhoto = !currentLandmarkPhotoSha().isEmpty();
+        return new LandmarkGuideState.GuestbookContext(
+                ownerOrAdmin,
+                tabVisible,
+                viewingLandmarkTab,
+                readOnly,
+                remoteAvailable,
+                hasPhoto,
+                registered);
+    }
+
+    private void launchLandmarkCamera() {
+        persistLandmarkDraft();
+        if (!LandmarkCameraClientBridge.canRequestRemoteCamera(blockPos)) {
+            return;
+        }
+        playUiSound(SoundEvents.UI_BUTTON_CLICK.value(), 1.1F);
+        // Close GuestbookScreen BEFORE requesting ticket so a fast reply never collides with
+        // mc.screen != null or gets canceled as an interrupted wait.
+        onClose();
+        LandmarkCameraClientBridge.requestRemoteCamera(blockPos);
+    }
+
+    private void submitLandmarkSave() {
+        String title = landmarkTitleField == null ? "" : landmarkTitleField.getValue().trim();
+        String msg = landmarkMessageField == null ? "" : landmarkMessageField.getValue().trim();
+        String sign = landmarkSignField == null ? "" : landmarkSignField.getValue().trim();
+        if (title.isEmpty() || msg.isEmpty()) {
+            showLandmarkError("地标名称与邀约寄语不能为空");
+            setFocused(title.isEmpty() ? landmarkTitleField : landmarkMessageField);
+            return;
+        }
+        persistLandmarkDraft();
+        LandmarkCameraClientBridge.saveDeskLandmark(
+                blockPos, title, msg, sign, landmarkStamp, landmarkIncludePhoto);
+        playUiSound(SoundEvents.BOOK_PUT, 1.1F);
+    }
+
+    private static String friendlyDimension(String dim) {
+        if ("minecraft:overworld".equals(dim)) return "主世界";
+        if ("minecraft:the_nether".equals(dim)) return "下界";
+        if ("minecraft:the_end".equals(dim)) return "末地";
+        int colon = dim.indexOf(':');
+        return colon >= 0 ? dim.substring(colon + 1) : dim;
+    }
+
+    @Override
+    public void removed() {
+        persistLandmarkDraft();
+        landmarkGuide.resetSession();
+        releaseLandmark();
+        super.removed();
+    }
+
     @Override
     public boolean isPauseScreen() {
         return false;
@@ -1601,6 +2651,9 @@ public final class GuestbookScreen extends Screen {
 
     @Override
     public void onClose() {
+        persistLandmarkDraft();
+        landmarkGuide.resetSession();
+        releaseLandmark();
         ModNetwork.sendToServer(new C2SCloseGuestbookPacket(blockPos));
         super.onClose();
     }
